@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"/>
+  <meta name="theme-color" content="#1B3A6B"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-title" content="Konfido MIS"/>
+  <link rel="manifest" href="manifest.json"/>
+  <title>Konfido MIS</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:'Segoe UI',sans-serif;background:#F1F5F9;min-height:100vh}
+    ::-webkit-scrollbar{height:4px;width:4px}
+    ::-webkit-scrollbar-thumb{background:#1B3A6B;border-radius:2px}
+    select,input,textarea,button{font-family:inherit}
+    @keyframes spin{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const {useState,useEffect,useMemo,useRef}=React;
+
+const NAVY="#1B3A6B",GOLD="#C49A28",GL="#F5E6B8",PIN="1234";
+const LOBS=["Health","Motor","Marine","Life/Term","D&O/Liability"];
+const INSURERS=["Niva Bupa","ICICI Lombard","Bajaj Allianz","Go Digit","Star Health","New India Assurance","Oriental Insurance","HDFC ERGO","Tata AIG","United India","SBI General","Other"];
+const PAY_STATUS=["Paid","Pending","Partial"];
+const CLI_TYPES=["Corporate","Individual","SME","Partnership","Trust","Other"];
+const PRODUCTS={
+  "Health":["Group Mediclaim","Individual Health","Individual Accident","Group Personal Accident","Group Term Life","Top-Up Health"],
+  "Motor":["Motor OD","Motor TP","Motor Package"],
+  "Marine":["Marine Cargo","Marine Hull"],
+  "Life/Term":["Term Life","Whole Life","ULIP"],
+  "D&O/Liability":["D&O","Cyber Liability","Professional Indemnity","Fidelity Guarantee","Workmen's Compensation","Burglary","Fire","Other Liability"]
+};
+const ALL_PRODUCTS=[...new Set(Object.values(PRODUCTS).flat())];
+const POL_TYPES=["Fresh","Renewal","Endorsement"];
+const CLAIM_STATUS_LIST=["Registered","Under Survey","Under Query","In Process","Approved","Settled","No Claim","Repudiated","Closed"];
+const RENEWAL_STATUS=["Not Initiated","Initiated","Quoted","Renewed","Lost"];
+const PAYOUT_STATUS=["Paid","Pending","Partial"];
+const CLAIM_CATS=["GMC – Group Mediclaim","GPA – Group Personal Accident","GTL – Group Term Life","Fire","Marine Cargo","Motor OD","Motor TP","D&O / Directors & Officers","Fidelity Guarantee","Cyber Liability","Burglary","Workmen's Compensation","Professional Indemnity","Individual Health","Individual Life / Term","Other"];
+const CLAIM_TYPES=["Reimbursement","Cashless","Partial Cashless","Pre-Post Hospitalisation","OPD","Death Claim","PA Claim","OD Claim","Other"];
+const YES_NO=["No","Yes"];
+const EB_CATS=["GMC – Group Mediclaim","GPA – Group Personal Accident","GTL – Group Term Life","Individual Health","Individual Life / Term"];
+const autoEB=c=>EB_CATS.includes(c)?"EB":"Non-EB";
+const RS={"Not Initiated":["#F3F4F6","#374151"],"Initiated":["#DBEAFE","#1E40AF"],"Quoted":["#FEF3C7","#92400E"],"Renewed":["#D1FAE5","#065F46"],"Lost":["#FEE2E2","#991B1B"]};
+const SOA_MONTHS=["","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec","Jan","Feb","Mar"];
+
+const today=new Date();
+const fmt=n=>"₹"+Number(n||0).toLocaleString("en-IN");
+const du=d=>Math.ceil((new Date(d)-today)/864e5);
+const rc=d=>d<=30?"#DC2626":d<=60?"#D97706":"#16A34A";
+const rb=d=>d<=30?"#FEF2F2":d<=60?"#FFFBEB":"#F0FDF4";
+const getFY=s=>{if(!s)return null;const d=new Date(s),y=d.getFullYear(),m=d.getMonth();return m>=3?`FY ${y}-${String(y+1).slice(2)}`:`FY ${y-1}-${String(y).slice(2)}`;};
+const uniqFY=a=>{const s=new Set(a.map(getFY).filter(Boolean));return["All FY",...[...s].sort().reverse()];};
+const dBetween=(a,b)=>(!a||!b)?"—":Math.ceil((new Date(b)-new Date(a))/864e5);
+const n0=v=>isNaN(+v)?0:+v;
+const mkF=set=>k=>v=>set(f=>({...f,[k]:v}));
+
+const SURL='https://uzcngujpthcqrqcilwnf.supabase.co';
+const SKEY='sb_publishable_AShdmoO0gCUCorZYnriDpw_E4kWqUsk';
+const sb=supabase.createClient(SURL,SKEY);
+
+const snk=o=>{const r={};for(const[k,v]of Object.entries(o)){if(k==='id')continue;r[k.replace(/([A-Z])/g,'_$1').toLowerCase()]=v===''?null:v;}return r;};
+const cam=o=>{const r={};for(const[k,v]of Object.entries(o))r[k.replace(/_([a-z])/g,(_,c)=>c.toUpperCase())]=v??'';return r;};
+
+const uploadDoc=async(file,folder)=>{
+  if(!file)return null;
+  const ext=file.name.split('.').pop();
+  const path=`${folder}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
+  const{error}=await sb.storage.from('konfido-docs').upload(path,file);
+  if(error){alert('Upload error: '+error.message);return null;}
+  return path;
+};
+const openDoc=async(path)=>{
+  if(!path)return;
+  const{data}=await sb.storage.from('konfido-docs').createSignedUrl(path,3600);
+  if(data?.signedUrl)window.open(data.signedUrl,'_blank');
+};
+
+const toCSV=(rows,cols)=>{const h=cols.map(c=>c.l).join(",");const b=rows.map(r=>cols.map(c=>`"${String(r[c.k]??'').replace(/"/g,'""')}"`).join(",")).join("\n");return h+"\n"+b;};
+const dlCSV=(csv,name)=>{const b=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"});const u=URL.createObjectURL(b);const a=Object.assign(document.createElement("a"),{href:u,download:name});document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(u);};
+
+const fst={width:"100%",padding:"2px 5px",fontSize:10,border:"1px solid #D1D5DB",borderRadius:3,boxSizing:"border-box",background:"white"};
+const fth={padding:"3px 5px",background:"#EEF2F7",borderRight:"1px solid #E2E8F0"};
+const FI=({v,f,ph="🔍"})=><th style={fth}><input value={v} onChange={e=>f(e.target.value)} placeholder={ph} style={fst}/></th>;
+const FS=({v,f,opts})=><th style={fth}><select value={v} onChange={e=>f(e.target.value)} style={fst}><option value="All">All</option>{opts.map(o=><option key={o}>{o}</option>)}</select></th>;
+const FX=({n=1})=><th colSpan={n} style={fth}/>;
+
+const Sel=({label,value,onChange,options,full,span2})=>(<div style={{gridColumn:full?"1/-1":span2?"span 2":"auto"}}><label style={{fontSize:12,fontWeight:600,color:"#374151",display:"block",marginBottom:4}}>{label}</label><select value={value} onChange={e=>onChange(e.target.value)} style={{width:"100%",padding:"8px 10px",border:"1px solid #D1D5DB",borderRadius:6,fontSize:13,background:"white",boxSizing:"border-box"}}>{options.map(o=><option key={o}>{o}</option>)}</select></div>);
+const Inp=({label,type="text",value,onChange,full,span2,placeholder,readOnly})=>(<div style={{gridColumn:full?"1/-1":span2?"span 2":"auto"}}><label style={{fontSize:12,fontWeight:600,color:"#374151",display:"block",marginBottom:4}}>{label}</label><input type={type} value={value} onChange={e=>onChange&&onChange(e.target.value)} placeholder={placeholder} readOnly={readOnly} style={{width:"100%",padding:"8px 10px",border:"1px solid #D1D5DB",borderRadius:6,fontSize:13,boxSizing:"border-box",background:readOnly?"#F9FAFB":"white"}}/></div>);
+const TA=({label,value,onChange,full,placeholder})=>(<div style={{gridColumn:full?"1/-1":"auto"}}><label style={{fontSize:12,fontWeight:600,color:"#374151",display:"block",marginBottom:4}}>{label}</label><textarea value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder} style={{width:"100%",padding:"8px 10px",border:"1px solid #D1D5DB",borderRadius:6,fontSize:13,boxSizing:"border-box",minHeight:64,resize:"vertical"}}/></div>);
+const Badge=({label,bg,fg})=><span style={{background:bg,color:fg,padding:"2px 8px",borderRadius:12,fontSize:11,fontWeight:700,whiteSpace:"nowrap"}}>{label}</span>;
+const payB=s=>{const m={Paid:["#D1FAE5","#065F46"],Pending:["#FEE2E2","#991B1B"],Partial:["#FEF3C7","#92400E"]};return<Badge label={s} bg={m[s]?.[0]||"#E5E7EB"} fg={m[s]?.[1]||"#374151"}/>;};
+const csB=s=>{const m={Registered:["#DBEAFE","#1E40AF"],"Under Survey":["#FEF3C7","#92400E"],"Under Query":["#FCE7F3","#9D174D"],"In Process":["#E0F2FE","#0369A1"],Approved:["#D1FAE5","#065F46"],Settled:["#BBF7D0","#14532D"],"No Claim":["#F3F4F6","#374151"],Repudiated:["#FEE2E2","#991B1B"],Closed:["#E5E7EB","#374151"]};return<Badge label={s} bg={m[s]?.[0]||"#E5E7EB"} fg={m[s]?.[1]||"#374151"}/>;};
+const rsB=s=>{const[bg,fg]=RS[s]||["#E5E7EB","#374151"];return<Badge label={s} bg={bg} fg={fg}/>;};
+const Th=({c,bg,center})=><th style={{padding:"9px 10px",textAlign:center?"center":"left",fontWeight:600,whiteSpace:"nowrap",color:"white",fontSize:11,background:bg||NAVY,borderRight:"1px solid rgba(255,255,255,0.15)"}}>{c}</th>;
+const Td=({children,mono,bg,bold,center,red,green})=><td style={{padding:"7px 9px",fontSize:11,fontFamily:mono?"monospace":"inherit",background:bg,verticalAlign:"middle",fontWeight:bold?700:400,textAlign:center?"center":"left",color:red?"#DC2626":green?"#16A34A":"inherit",borderRight:"1px solid #F3F4F6"}}>{children??""}</td>;
+const IBtn=({onClick,children,title,bg="#F3F4F6",fg=NAVY,sm})=><button onClick={onClick} title={title} style={{background:bg,border:"none",color:fg,padding:sm?"3px 6px":"4px 8px",borderRadius:6,cursor:"pointer",fontSize:sm?10:12,fontWeight:700}}>{children}</button>;
+const SH=({children,bg="#EFF6FF"})=><div style={{fontWeight:700,color:NAVY,fontSize:11,background:bg,padding:"6px 10px",borderRadius:4,marginBottom:8,letterSpacing:0.5,textTransform:"uppercase"}}>{children}</div>;
+const ExBtn=({onClick,label})=><button onClick={onClick} style={{background:"#16A34A",color:"white",border:"none",padding:"7px 12px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:11,whiteSpace:"nowrap"}}>{label||"⬇ Export"}</button>;
+const RstBtn=({onClick})=><button onClick={onClick} style={{fontSize:10,padding:"3px 8px",border:"1px solid #D1D5DB",borderRadius:4,cursor:"pointer",background:"white",color:"#6B7280",whiteSpace:"nowrap"}}>✕ Reset</button>;
+
+const FileBtn=({onFile,label,accept="*",sm})=>{
+  const ref=useRef();
+  return(<><button onClick={()=>ref.current.click()} style={{background:NAVY,color:"white",border:"none",padding:sm?"3px 8px":"7px 12px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:sm?10:11}}>{label}</button><input ref={ref} type="file" accept={accept} style={{display:"none"}} onChange={e=>{if(e.target.files[0])onFile(e.target.files[0]);e.target.value=";}}/></>);
+};
+
+const PinModal=({onSuccess,onCancel,storedPin})=>{
+  const[p,setP]=useState("");const[err,setErr]=useState(false);
+  const check=()=>{if(p===storedPin)onSuccess();else{setErr(true);setP("");setTimeout(()=>setErr(false),1500);}};
+  return(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:300}}><div style={{background:"white",borderRadius:12,padding:32,width:320,textAlign:"center",boxShadow:"0 16px 48px rgba(0,0,0,0.3)"}}><div style={{fontSize:36,marginBottom:12}}>🔒</div><div style={{fontWeight:800,color:NAVY,fontSize:16,marginBottom:4}}>Restricted Access</div><div style={{color:"#6B7280",fontSize:12,marginBottom:20}}>Enter PIN to view Brokerage</div><input type="password" value={p} onChange={e=>setP(e.target.value)} onKeyDown={e=>e.key==="Enter"&&check()} maxLength={8} autoFocus style={{width:"100%",padding:"11px 14px",border:`2px solid ${err?"#DC2626":"#D1D5DB"}`,borderRadius:8,fontSize:18,textAlign:"center",letterSpacing:6,boxSizing:"border-box",outline:"none",marginBottom:8}}/>{err&&<div style={{color:"#DC2626",fontSize:12,marginBottom:8}}>Incorrect PIN.</div>}<div style={{display:"flex",gap:10,marginTop:12}}><button onClick={onCancel} style={{flex:1,padding:"10px",border:"1px solid #D1D5DB",borderRadius:8,cursor:"pointer",fontSize:13,background:"white"}}>Cancel</button><button onClick={check} style={{flex:1,padding:"10px",background:NAVY,color:"white",border:"none",borderRadius:8,cursor:"pointer",fontWeight:700,fontSize:13}}>Unlock</button></div><div style={{color:"#9CA3AF",fontSize:10,marginTop:12}}>Default PIN: 1234</div></div></div>);
+};
+
+const EMPTY_P={client:"",clientType:"Corporate",lob:"Health",product:"Group Mediclaim",subProduct:"",insurer:"Niva Bupa",policyNo:"",policyType:"Fresh",si:"",netPremium:"",gst:"",premium:"",brokerPct:"",commissionAmt:"",agentName:"",agentPct:"",agentAmt:"",tds:"",netPaid:"",startDate:"",endDate:"",paymentStatus:"Paid",payoutStatus:"Pending",payoutDate:"",payoutAmt:"",payoutDiff:"",soaMonth:"",brokerRemarks:"",renewalStatus:"Not Initiated",mobile:"",email:"",policyDocUrl:""};
+const EMPTY_C={ebType:"EB",category:"GMC – Group Mediclaim",corporateName:"",empName:"",empId:"",patientName:"",insurer:"Niva Bupa",claimType:"Reimbursement",insurerClaimNo:"",dateOfAdmission:"",dateOfIntimation:"",dateOfIntimationToInsurer:"",docSubmissionDate:"",queryRaised:"No",queryRaisedDate:"",queryRaisedComments:"",querySubmitted:"",querySubmittedDate:"",claimApprovedDate:"",status:"Registered",fuClientDate:"",fuClientRemarks:"",fuInsurerDate:"",fuInsurerRemarks:"",claimedAmt:"",settlementAmt:"",remarks:"",settlementLetterUrl:"",riskLocation:"",surveyorAllottedDate:"",inspectionDate:"",documentNo:"",claimTATKonfido:"",ffDocsReceivedDate:"",fuClientStatus:"",fuInsurerStatus:"",nonEbTAT:""};
+
+const INIT_PF={client:"",clientType:"All",lob:"All",insurer:"All",policyNo:"",payment:"All",daysLeft:"All"};
+const INIT_BF={client:"",clientType:"All",product:"All",insurer:"All",policyNo:"",policyType:"All",agentName:"",payoutStatus:"All",soaMonth:"All"};
+const INIT_EBF={category:"All",corporateName:"",empName:"",insurer:"All",claimType:"All",claimNo:"",status:"All"};
+const INIT_NEF={corporateName:"",riskLocation:"",insurer:"All",category:"All",status:"All"};
+
+function App(){
+  const[loading,setLoading]=useState(true);
+  const[tab,setTab]=useState("dashboard");
+  const[isMobile,setIsMobile]=useState(window.innerWidth<640);
+  useEffect(()=>{const h=()=>setIsMobile(window.innerWidth<640);window.addEventListener("resize",h);return()=>window.removeEventListener("resize",h);},[]);
+
+  const[policies,setPolicies]=useState([]);
+  const[claims,setClaims]=useState([]);
+  const[followups,setFollowups]=useState([]);
+
+  const loadAll=async()=>{
+    const[{data:p},{data:c},{data:f}]=await Promise.all([
+      sb.from('policies').select('*').order('created_at',{ascending:false}),
+      sb.from('claims').select('*').order('created_at',{ascending:false}),
+      sb.from('claim_followups').select('*').order('created_at',{ascending:false})
+    ]);
+    if(p)setPolicies(p.map(cam));
+    if(c)setClaims(c.map(cam));
+    if(f)setFollowups(f.map(cam));
+    setLoading(false);
+  };
+  useEffect(()=>{loadAll();},[]);
+
+  const[polF,setPolF]=useState(INIT_PF);const spol=mkF(setPolF);
+  const[brF,setBrF]=useState(INIT_BF);const sbr=mkF(setBrF);
+  const[ebF,setEbF]=useState(INIT_EBF);const seb=mkF(setEbF);
+  const[nebF,setNebF]=useState(INIT_NEF);const sneb=mkF(setNebF);
+  const[pFY,setPFY]=useState("All FY");const[bFY,setBFY]=useState("All FY");const[cFY,setCFY]=useState("All FY");const[cEB,setCEB]=useState("All");
+
+  const[pin,setPin]=useState(PIN);const[pinOk,setPinOk]=useState(false);const[showPin,setShowPin]=useState(false);const[showCP,setShowCP]=useState(false);
+  const[np,setNp]=useState("");const[np2,setNp2]=useState("");const[cpErr,setCpErr]=useState("");
+
+  const[showP,setShowP]=useState(false);const[pForm,setPF]=useState(EMPTY_P);const[editPId,setEditPId]=useState(null);
+  const spf=k=>v=>setPF(f=>({...f,[k]:v}));
+  const[showC,setShowC]=useState(false);const[cForm,setCF]=useState(EMPTY_C);const[editCId,setEditCId]=useState(null);
+  const scf=k=>v=>setCF(f=>({...f,[k]:v}));
+
+  const[showFU,setShowFU]=useState(false);const[fuClaimId,setFuClaimId]=useState(null);
+  const[fuType,setFuType]=useState("client");const[fuDate,setFuDate]=useState("");const[fuComment,setFuComment]=useState("");
+  const[expandedFU,setExpandedFU]=useState({});
+
+  const calcComm=(net,pct)=>net&&pct?Math.round(n0(net)*n0(pct)/100):0;
+  const calcAg=(net,pct)=>net&&pct?Math.round(n0(net)*n0(pct)/100):0;
+  const calcTDS=(c,a)=>Math.round((n0(c)-n0(a))*0.1);
+  const calcNet=(c,a,t)=>Math.round(n0(c)-n0(a)-n0(t));
+
+  const openPM=p=>{if(p){setPF({...EMPTY_P,...p});setEditPId(p.id);}else{setPF(EMPTY_P);setEditPId(null);}setShowP(true);};
+  const savePolicy=async()=>{
+    if(!pForm.client||!pForm.policyNo)return;
+    const rec={...pForm,si:n0(pForm.si),premium:n0(pForm.premium),netPremium:n0(pForm.netPremium),gst:n0(pForm.gst),brokerPct:n0(pForm.brokerPct),commissionAmt:n0(pForm.commissionAmt),agentPct:n0(pForm.agentPct),agentAmt:n0(pForm.agentAmt),tds:n0(pForm.tds),netPaid:n0(pForm.netPaid),payoutAmt:n0(pForm.payoutAmt),payoutDiff:n0(pForm.payoutDiff)};
+    const db=snk(rec);
+    const{error}=editPId?await sb.from('policies').update(db).eq('id',editPId):await sb.from('policies').insert(db);
+    if(error)return alert('Save error: '+error.message);
+    setShowP(false);setEditPId(null);setPF(EMPTY_P);
+    const{data}=await sb.from('policies').select('*').order('created_at',{ascending:false});
+    if(data)setPolicies(data.map(cam));
+  };
+  const uploadPolicyDoc=async(file,pId)=>{
+    const path=await uploadDoc(file,'policies');
+    if(path){await sb.from('policies').update({policy_doc_url:path}).eq('id',pId);setPolicies(prev=>prev.map(x=>x.id===pId?{...x,policyDocUrl:path}:x));}
+  };
+  const deletePolicy=async id=>{await sb.from('policies').delete().eq('id',id);setPolicies(p=>p.filter(x=>x.id!==id));};
+  const updateRS=async(id,val)=>{await sb.from('policies').update({renewal_status:val}).eq('id',id);setPolicies(p=>p.map(x=>x.id===id?{...x,renewalStatus:val}:x));};
+
+  const openCM=c=>{if(c){setCF({...EMPTY_C,...c});setEditCId(c.id);}else{setCF({...EMPTY_C,ebType:cEB==="Non-EB"?"Non-EB":"EB"});setEditCId(null);}setShowC(true);};
+  const saveClaim=async()=>{
+    if(!cForm.corporateName||!cForm.insurerClaimNo)return;
+    const rec={...cForm,claimedAmt:n0(cForm.claimedAmt),settlementAmt:n0(cForm.settlementAmt)};
+    const db=snk(rec);
+    const{error}=editCId?await sb.from('claims').update(db).eq('id',editCId):await sb.from('claims').insert(db);
+    if(error)return alert('Save error: '+error.message);
+    setShowC(false);setEditCId(null);setCF(EMPTY_C);
+    const{data}=await sb.from('claims').select('*').order('created_at',{ascending:false});
+    if(data)setClaims(data.map(cam));
+  };
+  const uploadSettlement=async(file,cId)=>{
+    const path=await uploadDoc(file,'settlements');
+    if(path){await sb.from('claims').update({settlement_letter_url:path}).eq('id',cId);setClaims(prev=>prev.map(x=>x.id===cId?{...x,settlementLetterUrl:path}:x));}
+  };
+  const deleteClaim=async id=>{await sb.from('claims').delete().eq('id',id);setClaims(c=>c.filter(x=>x.id!==id));};
+
+  const openFU=cId=>{setFuClaimId(cId);setFuType("client");setFuDate("");setFuComment("");setShowFU(true);};
+  const addFU=async()=>{
+    if(!fuDate||!fuComment)return;
+    const rec={claimId:fuClaimId,followupType:fuType,followupDate:fuDate,comment:fuComment};
+    const{error}=await sb.from('claim_followups').insert(snk(rec));
+    if(error)return alert(error.message);
+    setFollowups(prev=>[{...rec,id:Date.now()},...prev]);
+    setFuDate("");setFuComment("");
+  };
+  const claimFUs=(cId,type)=>followups.filter(f=>String(f.claimId)===String(cId)&&f.followupType===type).sort((a,b)=>new Date(b.followupDate)-new Date(a.followupDate));
+
+  const totalPrem=policies.reduce((s,p)=>s+n0(p.premium),0);
+  const paidPrem=policies.filter(p=>p.paymentStatus==="Paid").reduce((s,p)=>s+n0(p.premium),0);
+  const pendPrem=policies.filter(p=>p.paymentStatus!=="Paid").reduce((s,p)=>s+n0(p.premium),0);
+  const r30=policies.filter(p=>{const d=du(p.endDate);return d>=0&&d<=30;});
+  const r60=policies.filter(p=>{const d=du(p.endDate);return d>30&&d<=60;});
+  const openClaims=claims.filter(c=>!["Settled","No Claim","Repudiated","Closed"].includes(c.status));
+
+  const pFYO=useMemo(()=>uniqFY(policies.map(p=>p.startDate)),[policies]);
+  const bFYO=useMemo(()=>uniqFY(policies.map(p=>p.startDate)),[policies]);
+  const cFYO=useMemo(()=>uniqFY(claims.map(c=>c.dateOfAdmission||c.dateOfIntimation)),[claims]);
+  const lobBreak=LOBS.map(l=>({lob:l,cnt:policies.filter(p=>p.lob===l).length,prem:policies.filter(p=>p.lob===l).reduce((s,p)=>s+n0(p.premium),0)})).filter(l=>l.cnt>0);
+  const rBg=i=>i%2===0?"white":"#F9FAFB";
+
+  const filtered=useMemo(()=>{
+    const base=pFY==="All FY"?policies:policies.filter(p=>getFY(p.startDate)===pFY);
+    return base.filter(p=>{
+      const d=du(p.endDate);
+      const dl=polF.daysLeft==="All"||(polF.daysLeft==="≤30"&&d<=30)||(polF.daysLeft==="31-60"&&d>30&&d<=60)||(polF.daysLeft==="61-90"&&d>60&&d<=90)||(polF.daysLeft===">90"&&d>90);
+      return(!polF.client||p.client?.toLowerCase().includes(polF.client.toLowerCase()))&&(polF.clientType==="All"||p.clientType===polF.clientType)&&(polF.lob==="All"||p.lob===polF.lob)&&(polF.insurer==="All"||p.insurer===polF.insurer)&&(!polF.policyNo||p.policyNo?.toLowerCase().includes(polF.policyNo.toLowerCase()))&&(polF.payment==="All"||p.paymentStatus===polF.payment)&&dl;
+    });
+  },[policies,pFY,polF]);
+
+  const brokF=useMemo(()=>{
+    const base=bFY==="All FY"?policies:policies.filter(p=>getFY(p.startDate)===bFY);
+    return base.filter(p=>(!brF.client||p.client?.toLowerCase().includes(brF.client.toLowerCase()))&&(brF.clientType==="All"||p.clientType===brF.clientType)&&(brF.product==="All"||p.product===brF.product)&&(brF.insurer==="All"||p.insurer===brF.insurer)&&(!brF.policyNo||p.policyNo?.toLowerCase().includes(brF.policyNo.toLowerCase()))&&(brF.policyType==="All"||p.policyType===brF.policyType)&&(!brF.agentName||(p.agentName||"").toLowerCase().includes(brF.agentName.toLowerCase()))&&(brF.payoutStatus==="All"||p.payoutStatus===brF.payoutStatus)&&(brF.soaMonth==="All"||(p.soaMonth||"")===brF.soaMonth));
+  },[policies,bFY,brF]);
+
+  const baseClaims=useMemo(()=>claims.filter(c=>{const fyOk=cFY==="All FY"||getFY(c.dateOfAdmission||c.dateOfIntimation)===cFY;const ebOk=cEB==="All"||(c.ebType||autoEB(c.category))===cEB;return fyOk&&ebOk;}),[claims,cFY,cEB]);
+  const ebClaims=useMemo(()=>baseClaims.filter(c=>(c.ebType||autoEB(c.category))==="EB").filter(c=>(ebF.category==="All"||c.category===ebF.category)&&(!ebF.corporateName||c.corporateName?.toLowerCase().includes(ebF.corporateName.toLowerCase()))&&(!ebF.empName||(c.empName||"").toLowerCase().includes(ebF.empName.toLowerCase()))&&(ebF.insurer==="All"||c.insurer===ebF.insurer)&&(ebF.claimType==="All"||c.claimType===ebF.claimType)&&(!ebF.claimNo||c.insurerClaimNo?.toLowerCase().includes(ebF.claimNo.toLowerCase()))&&(ebF.status==="All"||c.status===ebF.status)),[baseClaims,ebF]);
+  const nonEbClaims=useMemo(()=>baseClaims.filter(c=>(c.ebType||autoEB(c.category))==="Non-EB").filter(c=>(!nebF.corporateName||c.corporateName?.toLowerCase().includes(nebF.corporateName.toLowerCase()))&&(!nebF.riskLocation||(c.riskLocation||"").toLowerCase().includes(nebF.riskLocation.toLowerCase()))&&(nebF.insurer==="All"||c.insurer===nebF.insurer)&&(nebF.category==="All"||c.category===nebF.category)&&(nebF.status==="All"||c.status===nebF.status)),[baseClaims,nebF]);
+  const showEB=cEB==="All"||cEB==="EB";const showNEB=cEB==="All"||cEB==="Non-EB";
+  const bTot=k=>brokF.reduce((s,p)=>s+n0(p[k]),0);
+
+  const expPolicies=()=>dlCSV(toCSV(filtered,[{k:"client",l:"Client"},{k:"clientType",l:"Type"},{k:"lob",l:"LOB"},{k:"product",l:"Product"},{k:"subProduct",l:"Sub-Product"},{k:"insurer",l:"Insurer"},{k:"policyNo",l:"Policy No."},{k:"policyType",l:"Policy Type"},{k:"si",l:"Sum Insured"},{k:"premium",l:"Premium"},{k:"startDate",l:"Start"},{k:"endDate",l:"End"},{k:"paymentStatus",l:"Payment"},{k:"renewalStatus",l:"Renewal"},{k:"mobile",l:"Mobile"},{k:"email",l:"Email"}]),"konfido_policies.csv");
+  const expBrokerage=()=>dlCSV(toCSV(brokF,[{k:"client",l:"Client"},{k:"product",l:"Product"},{k:"subProduct",l:"Sub-Product"},{k:"insurer",l:"Insurer"},{k:"policyNo",l:"Policy No."},{k:"netPremium",l:"Net Premium"},{k:"gst",l:"GST"},{k:"premium",l:"Total Premium"},{k:"brokerPct",l:"Comm %"},{k:"commissionAmt",l:"Comm Amt"},{k:"agentName",l:"Agent"},{k:"agentAmt",l:"Agent Amt"},{k:"tds",l:"TDS"},{k:"netPaid",l:"Net Paid"},{k:"payoutStatus",l:"Payout Status"},{k:"payoutAmt",l:"Payout Amt"},{k:"payoutDiff",l:"Diff"},{k:"soaMonth",l:"SOA Month"}]),"konfido_brokerage.csv");
+  const expEB=()=>dlCSV(toCSV(ebClaims,[{k:"category",l:"Category"},{k:"corporateName",l:"Corporate"},{k:"empName",l:"Emp Name"},{k:"empId",l:"Emp ID"},{k:"insurer",l:"Insurer"},{k:"claimType",l:"Claim Type"},{k:"insurerClaimNo",l:"Claim No."},{k:"dateOfAdmission",l:"Admission"},{k:"docSubmissionDate",l:"Doc Submission"},{k:"queryRaisedDate",l:"Query Date"},{k:"querySubmittedDate",l:"Query Submitted"},{k:"status",l:"Status"},{k:"claimedAmt",l:"Claimed"},{k:"settlementAmt",l:"Settled"}]),"konfido_claims_eb.csv");
+  const expNEB=()=>dlCSV(toCSV(nonEbClaims,[{k:"corporateName",l:"Company"},{k:"riskLocation",l:"Risk Location"},{k:"insurer",l:"Insurer"},{k:"dateOfIntimation",l:"Intimation"},{k:"surveyorAllottedDate",l:"Surveyor"},{k:"docSubmissionDate",l:"Doc Submission"},{k:"status",l:"Status"},{k:"claimedAmt",l:"Claimed"},{k:"settlementAmt",l:"Settled"}]),"konfido_claims_noneb.csv");
+
+  const waMsg=p=>{const d=du(p.endDate);return`https://wa.me/91${p.mobile}?text=${encodeURIComponent(`Dear ${p.client},\n\nReminder: Your ${p.lob} policy (${p.policyNo}) expires in ${d} days on ${p.endDate}.\n\nKonfido Syndicate Pvt. Ltd.`)}`;};
+  const mailMsg=p=>{const d=du(p.endDate);return`mailto:${p.email}?subject=${encodeURIComponent(`Renewal Reminder: ${p.policyNo} — Due in ${d} Days`)}&body=${encodeURIComponent(`Dear ${p.client},\n\nYour ${p.lob} policy expires on ${p.endDate}.\n\nKonfido Syndicate Pvt. Ltd.`)}`;};
+  const handleBrokTab=()=>{if(pinOk)setTab("brokerage");else setShowPin(true);};
+  const changePin=()=>{if(np.length<4){setCpErr("Min 4 digits");return;}if(np!==np2){setCpErr("Don't match");return;}setPin(np);setPinOk(false);setShowCP(false);setNp("");setNp2("");setCpErr("");setTab("dashboard");};
+
+  const TABS=[{id:"dashboard",label:"📊 Dashboard",fn:()=>setTab("dashboard")},{id:"policies",label:"📋 Policies",fn:()=>setTab("policies")},{id:"renewals",label:"🔔 Renewals",fn:()=>setTab("renewals")},{id:"brokerage",label:"💰 Brokerage 🔒",fn:handleBrokTab},{id:"claims",label:"⚠ Claims",fn:()=>setTab("claims")}];
+
+  const FUHistory=({claimId,type,bg})=>{
+    const fus=claimFUs(claimId,type);
+    const latest=fus[0];
+    const key=`${claimId}_${type}`;
+    const expanded=expandedFU[key];
+    if(!latest)return<span style={{color:"#9CA3AF",fontSize:10}}>No entries</span>;
+    return(<div style={{fontSize:10}}>
+      <div style={{background:bg||"#EBF5FB",borderRadius:4,padding:"3px 6px",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}} onClick={()=>setExpandedFU(e=>({...e,[key]:!e[key]}))}>
+        <span style={{fontWeight:600,marginRight:4}}>{latest.followupDate}:</span>
+        <span style={{color:"#374151",flex:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{latest.comment}</span>
+        <span style={{marginLeft:4}}>{expanded?"▲":"▼"}</span>
+      </div>
+      {expanded&&<div style={{background:"#F9FAFB",borderRadius:4,padding:4,marginTop:2,maxHeight:100,overflowY:"auto"}}>
+        {fus.map((f,i)=><div key={f.id||i} style={{padding:"2px 0",borderBottom:"1px solid #E5E7EB",fontSize:10}}><span style={{fontWeight:600,color:NAVY}}>{f.followupDate}: </span>{f.comment}</div>)}
+      </div>}
+    </div>);
+  };
+
+  return(
+    <div style={{fontFamily:"'Segoe UI',sans-serif",background:"#F1F5F9",minHeight:"100vh"}}>
+      {loading&&(<div style={{position:"fixed",inset:0,background:"rgba(27,58,107,0.97)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:999,flexDirection:"column",gap:16}}>
+        <div style={{color:"white",fontWeight:800,fontSize:20}}>Loading Konfido MIS…</div>
+        <div style={{color:GOLD,fontSize:13}}>Connecting to database…</div>
+        <div style={{width:44,height:44,border:"4px solid rgba(255,255,255,0.2)",borderTop:`4px solid ${GOLD}`,borderRadius:"50%",animation:"spin 1s linear infinite"}}/>
+      </div>)}
+
+      <div style={{background:NAVY,padding:isMobile?"8px 12px":"10px 24px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <img src="konfido-logo.png" alt="Konfido Syndicate" style={{height:isMobile?40:60,maxWidth:isMobile?200:320,objectFit:"contain"}} onError={e=>e.target.style.display='none'}/>
+        {!isMobile&&<div style={{textAlign:"right"}}><div style={{color:GOLD,fontSize:11,fontWeight:600}}>INSURANCE POLICY MIS</div><div style={{color:"#94A3B8",fontSize:10,marginTop:2}}>INTERNAL DASHBOARD</div></div>}
+      </div>
+
+      <div style={{background:"white",borderBottom:`3px solid ${GOLD}`,display:"flex",overflowX:"auto"}}>
+        {TABS.map(t=><button key={t.id} onClick={t.fn} style={{padding:"11px 18px",border:"none",cursor:"pointer",fontWeight:600,fontSize:12,background:tab===t.id?NAVY:"white",color:tab===t.id?"white":NAVY,whiteSpace:"nowrap"}}>{t.label}</button>)}
+      </div>
+
+      <div style={{padding:20,maxWidth:1500,margin:"0 auto"}}>
+
+        {tab==="dashboard"&&(<div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:14,marginBottom:20}}>
+            {[{label:"Total Policies",val:policies.length,color:NAVY,icon:"📋"},{label:"Total Premium",val:fmt(totalPrem),color:NAVY,icon:"💵"},{label:"Renewals ≤ 30 Days",val:r30.length,color:"#DC2626",icon:"🚨"},{label:"Renewals 31–60 Days",val:r60.length,color:"#D97706",icon:"⏰"},{label:"Open Claims",val:openClaims.length,color:"#7C3AED",icon:"⚠"}].map(k=>(
+              <div key={k.label} style={{background:"white",borderRadius:8,padding:"14px 16px",borderTop:`4px solid ${k.color}`,boxShadow:"0 1px 4px rgba(0,0,0,0.07)"}}><div style={{fontSize:11,color:"#6B7280",marginBottom:6}}>{k.icon} {k.label}</div><div style={{fontSize:22,fontWeight:800,color:k.color}}>{k.val}</div></div>
+            ))}
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginBottom:16}}>
+            <div style={{background:"white",borderRadius:8,padding:18,boxShadow:"0 1px 4px rgba(0,0,0,0.07)"}}>
+              <div style={{fontWeight:700,color:NAVY,fontSize:14,marginBottom:14,borderBottom:`2px solid ${GOLD}`,paddingBottom:8}}>LOB-wise Premium</div>
+              {lobBreak.length===0&&<div style={{color:"#9CA3AF"}}>No data yet</div>}
+              {lobBreak.map(l=>{const pct=totalPrem>0?l.prem/totalPrem*100:0;return(<div key={l.lob} style={{marginBottom:12}}><div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:4}}><span style={{fontWeight:600,color:NAVY}}>{l.lob}</span><span style={{color:"#6B7280"}}>{fmt(l.prem)} · {l.cnt}</span></div><div style={{background:"#E5E7EB",borderRadius:4,height:8}}><div style={{background:GOLD,width:`${pct}%`,height:"100%",borderRadius:4}}/></div></div>);})}
+            </div>
+            <div style={{background:"white",borderRadius:8,padding:18,boxShadow:"0 1px 4px rgba(0,0,0,0.07)"}}>
+              <div style={{fontWeight:700,color:NAVY,fontSize:14,marginBottom:14,borderBottom:`2px solid ${GOLD}`,paddingBottom:8}}>Premium Collection</div>
+              {[{label:"Collected",val:fmt(paidPrem),pct:totalPrem>0?paidPrem/totalPrem*100:0,color:"#16A34A"},{label:"Outstanding",val:fmt(pendPrem),pct:totalPrem>0?pendPrem/totalPrem*100:0,color:"#DC2626"}].map(r=>(<div key={r.label} style={{marginBottom:14}}><div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:4}}><span style={{fontWeight:600}}>{r.label}</span><span style={{fontWeight:700,color:r.color}}>{r.val} ({r.pct.toFixed(0)}%)</span></div><div style={{background:"#E5E7EB",borderRadius:4,height:10}}><div style={{background:r.color,width:`${r.pct}%`,height:"100%",borderRadius:4}}/></div></div>))}
+              <div style={{marginTop:16,fontSize:12}}><div style={{fontWeight:700,color:NAVY,marginBottom:8}}>Claims Summary</div>{CLAIM_STATUS_LIST.map(s=>{const cnt=claims.filter(c=>c.status===s).length;return cnt>0?(<div key={s} style={{display:"flex",justifyContent:"space-between",marginBottom:4,padding:"4px 0",borderBottom:"1px solid #F3F4F6"}}><span>{csB(s)}</span><span style={{fontWeight:600}}>{cnt}</span></div>):null;})}</div>
+            </div>
+          </div>
+          {r30.length>0&&(<div style={{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,padding:16}}><div style={{fontWeight:700,color:"#DC2626",marginBottom:10,fontSize:13}}>🚨 {r30.length} policies expiring within 30 days</div>{r30.map(p=>(<div key={p.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",background:"white",borderRadius:6,padding:"8px 12px",marginBottom:6,fontSize:12}}><div><span style={{fontWeight:700}}>{p.client}</span><span style={{color:"#6B7280"}}> · {p.lob} · {p.insurer}</span></div><div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontWeight:800,color:"#DC2626"}}>{du(p.endDate)}d · {p.endDate}</span>{p.mobile&&<a href={waMsg(p)} target="_blank" rel="noreferrer" style={{background:"#25D366",color:"white",padding:"3px 9px",borderRadius:10,fontSize:11,textDecoration:"none",fontWeight:700}}>📱</a>}{p.email&&<a href={mailMsg(p)} style={{background:NAVY,color:"white",padding:"3px 9px",borderRadius:10,fontSize:11,textDecoration:"none",fontWeight:700}}>✉</a>}</div></div>))}</div>)}
+        </div>)}
+
+        {tab==="policies"&&(<div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,flexWrap:"wrap",gap:8}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+              <select value={pFY} onChange={e=>setPFY(e.target.value)} style={{padding:"8px 10px",border:`1px solid ${GOLD}`,borderRadius:6,fontSize:12,background:"white",fontWeight:600,color:NAVY}}>{pFYO.map(f=><option key={f}>{f}</option>)}</select>
+              <span style={{fontSize:12,color:"#6B7280"}}>{filtered.length} of {policies.length}</span>
+              <RstBtn onClick={()=>setPolF(INIT_PF)}/><ExBtn onClick={expPolicies} label="⬇ Export Policies"/>
+            </div>
+            <button onClick={()=>openPM(null)} style={{background:NAVY,color:"white",border:"none",padding:"9px 16px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:12}}>+ Add Policy</button>
+          </div>
+          <div style={{overflowX:"auto"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",background:"white",borderRadius:8,overflow:"hidden",boxShadow:"0 1px 4px rgba(0,0,0,0.07)"}}>
+              <thead>
+                <tr style={{background:NAVY}}><Th c="Client"/><Th c="Type"/><Th c="LOB"/><Th c="Product"/><Th c="Sub-Product"/><Th c="Insurer"/><Th c="Policy No."/><Th c="Premium"/><Th c="Start"/><Th c="Expiry"/><Th c="Days"/><Th c="Payment"/><Th c="Doc"/><Th c="Contact"/><Th c="Actions"/></tr>
+                <tr><FI v={polF.client} f={spol("client")} ph="Client"/><FS v={polF.clientType} f={spol("clientType")} opts={CLI_TYPES}/><FS v={polF.lob} f={spol("lob")} opts={LOBS}/><FX/><FX/><FS v={polF.insurer} f={spol("insurer")} opts={INSURERS}/><FI v={polF.policyNo} f={spol("policyNo")} ph="Policy no."/><FX/><FX/><FX/><FS v={polF.daysLeft} f={spol("daysLeft")} opts={["≤30","31-60","61-90",">90"]}/><FS v={polF.payment} f={spol("payment")} opts={PAY_STATUS}/><FX n={3}/></tr>
+              </thead>
+              <tbody>
+                {filtered.map((p,i)=>{const d=du(p.endDate);return(<tr key={p.id} style={{background:rBg(i),borderBottom:"1px solid #E5E7EB"}}>
+                  <td style={{padding:"7px 9px",fontSize:11,fontWeight:700}}>{p.client}{p.mobile&&<div style={{fontSize:10,color:"#6B7280"}}>📱 {p.mobile}</div>}{p.email&&<div style={{fontSize:10,color:"#6B7280"}}>✉ {p.email}</div>}</td>
+                  <Td><Badge label={p.clientType||"—"} bg={GL} fg={NAVY}/></Td>
+                  <Td><Badge label={p.lob} bg="#EFF6FF" fg={NAVY}/></Td>
+                  <Td>{p.product}</Td>
+                  <td style={{padding:"7px 9px",fontSize:10,color:"#6B7280",maxWidth:120}}>{p.subProduct||"—"}</td>
+                  <Td>{p.insurer}</Td><Td mono>{p.policyNo}</Td>
+                  <Td bold>{fmt(n0(p.premium))}</Td><Td>{p.startDate}</Td><Td>{p.endDate}</Td>
+                  <Td><span style={{fontWeight:800,color:rc(d),background:rb(d),padding:"2px 8px",borderRadius:10,fontSize:11}}>{d}d</span></Td>
+                  <Td>{payB(p.paymentStatus)}</Td>
+                  <td style={{padding:"7px 9px"}}>
+                    {p.policyDocUrl?<IBtn onClick={()=>openDoc(p.policyDocUrl)} bg="#EFF6FF" fg={NAVY} sm>📄 View</IBtn>:<span style={{color:"#9CA3AF",fontSize:10}}>No doc</span>}
+                    {p.id&&<div style={{marginTop:3}}><FileBtn accept=".pdf,.jpg,.jpeg,.png" label="📎 Upload" sm onFile={f=>uploadPolicyDoc(f,p.id)}/></div>}
+                  </td>
+                  <Td><div style={{display:"flex",gap:4}}>{p.mobile&&<a href={waMsg(p)} target="_blank" rel="noreferrer" style={{background:"#25D366",color:"white",padding:"2px 6px",borderRadius:6,fontSize:10,textDecoration:"none",fontWeight:700}}>📱</a>}{p.email&&<a href={mailMsg(p)} style={{background:NAVY,color:"white",padding:"2px 6px",borderRadius:6,fontSize:10,textDecoration:"none",fontWeight:700}}>✉</a>}</div></Td>
+                  <Td><div style={{display:"flex",gap:4}}><IBtn onClick={()=>openPM(p)} bg={GL} fg={NAVY}>✏</IBtn><IBtn onClick={()=>deletePolicy(p.id)} bg="#FEE2E2" fg="#DC2626">✕</IBtn></div></Td>
+                </tr>);})}
+                {filtered.length===0&&<tr><td colSpan={15} style={{padding:28,textAlign:"center",color:"#9CA3AF"}}>{policies.length===0?"No policies yet. Click + Add Policy.":"No policies match."}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>)}
+
+        {tab==="renewals"&&(<div>
+          <div style={{fontWeight:700,color:NAVY,fontSize:15,marginBottom:16}}>🔔 Renewal Tracker</div>
+          {[{label:"Due within 30 Days — Immediate Action Required",max:30,min:0,border:"#FECACA",bg:"#FEF2F2",color:"#DC2626"},{label:"Due in 31–60 Days — Start Renewal Process",max:60,min:31,border:"#FDE68A",bg:"#FFFBEB",color:"#D97706"},{label:"Due in 61–90 Days",max:90,min:61,border:"#BBF7D0",bg:"#F0FDF4",color:"#16A34A"},{label:"Due Beyond 90 Days",max:99999,min:91,border:"#BFDBFE",bg:"#EFF6FF",color:"#1D4ED8"}].map(b=>{
+            const items=policies.filter(p=>{const d=du(p.endDate);return d>=b.min&&d<=b.max;});
+            return(<div key={b.label} style={{border:`1px solid ${b.border}`,background:b.bg,borderRadius:8,padding:16,marginBottom:14}}>
+              <div style={{fontWeight:700,color:b.color,fontSize:13,marginBottom:items.length?12:0}}>{b.label} ({items.length})</div>
+              {items.length===0&&<div style={{color:"#9CA3AF",fontSize:12}}>None</div>}
+              {[...items].sort((a,x)=>du(a.endDate)-du(x.endDate)).map(p=>(
+                <div key={p.id} style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",background:"white",borderRadius:6,padding:"12px 14px",marginBottom:8,flexWrap:"wrap",gap:10}}>
+                  <div style={{flex:1}}>
+                    <div style={{fontWeight:700,fontSize:13}}>{p.client}</div>
+                    <div style={{color:"#6B7280",fontSize:11,marginTop:2}}>{p.lob} · {p.insurer} · <span style={{fontFamily:"monospace"}}>{p.policyNo}</span></div>
+                    {(p.mobile||p.email)&&<div style={{fontSize:11,marginTop:4}}>{p.mobile&&<span style={{marginRight:10}}>📱 {p.mobile}</span>}{p.email&&<span>✉ {p.email}</span>}</div>}
+                    <div style={{marginTop:8,display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                      <span style={{fontSize:11,fontWeight:600}}>Status:</span>
+                      <select value={p.renewalStatus||"Not Initiated"} onChange={e=>updateRS(p.id,e.target.value)} style={{fontSize:11,padding:"3px 7px",border:"1px solid #D1D5DB",borderRadius:6,background:"white",cursor:"pointer"}}>{RENEWAL_STATUS.map(s=><option key={s}>{s}</option>)}</select>
+                      {rsB(p.renewalStatus||"Not Initiated")}
+                    </div>
+                  </div>
+                  <div style={{textAlign:"right"}}>
+                    <div style={{fontWeight:800,color:b.color,fontSize:16}}>{du(p.endDate)}d</div>
+                    <div style={{color:"#6B7280",fontSize:11}}>Expiry: {p.endDate}</div>
+                    <div style={{color:"#6B7280",fontSize:11,marginBottom:8}}>Premium: {fmt(n0(p.premium))}</div>
+                    <div style={{display:"flex",gap:6,justifyContent:"flex-end",flexWrap:"wrap"}}>
+                      {p.mobile&&<a href={waMsg(p)} target="_blank" rel="noreferrer" style={{background:"#25D366",color:"white",padding:"4px 10px",borderRadius:10,fontSize:11,textDecoration:"none",fontWeight:700}}>📱 WA</a>}
+                      {p.email&&<a href={mailMsg(p)} style={{background:NAVY,color:"white",padding:"4px 10px",borderRadius:10,fontSize:11,textDecoration:"none",fontWeight:700}}>✉ Email</a>}
+                      <button onClick={()=>openPM(p)} style={{background:GL,color:NAVY,border:"none",padding:"4px 10px",borderRadius:10,fontSize:11,fontWeight:700,cursor:"pointer"}}>✏ Edit</button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>);
+          })}
+        </div>)}
+
+        {tab==="brokerage"&&pinOk&&(<div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14,flexWrap:"wrap",gap:8}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+              <div style={{fontWeight:700,color:NAVY,fontSize:15}}>💰 Brokerage Register</div>
+              <select value={bFY} onChange={e=>setBFY(e.target.value)} style={{padding:"8px 10px",border:`1px solid ${GOLD}`,borderRadius:6,fontSize:12,background:"white",fontWeight:600,color:NAVY}}>{bFYO.map(f=><option key={f}>{f}</option>)}</select>
+              <span style={{fontSize:12,color:"#6B7280"}}>{brokF.length}</span>
+              <RstBtn onClick={()=>setBrF(INIT_BF)}/><ExBtn onClick={expBrokerage} label="⬇ Export"/>
+            </div>
+            <div style={{display:"flex",gap:8}}><button onClick={()=>setShowCP(true)} style={{background:"white",border:`1px solid ${NAVY}`,color:NAVY,padding:"7px 14px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:12}}>🔑 Change PIN</button><button onClick={()=>{setPinOk(false);setTab("dashboard");}} style={{background:"#FEE2E2",border:"none",color:"#DC2626",padding:"7px 14px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:12}}>🔒 Lock</button></div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(120px,1fr))",gap:10,marginBottom:16}}>
+            {[{l:"Total Premium",v:fmt(bTot("premium")),b:NAVY},{l:"Net Premium",v:fmt(bTot("netPremium")),b:"#4B5563"},{l:"GST",v:fmt(bTot("gst")),b:"#6B7280"},{l:"Commission",v:fmt(bTot("commissionAmt")),b:GOLD},{l:"Agent Payout",v:fmt(bTot("agentAmt")),b:"#7C3AED"},{l:"TDS",v:fmt(bTot("tds")),b:"#D97706"},{l:"Net Paid",v:fmt(bTot("netPaid")),b:"#16A34A"},{l:"Payout Done",v:fmt(bTot("payoutAmt")),b:"#059669"},{l:"Difference",v:fmt(bTot("payoutDiff")),b:"#DC2626"}].map(k=>(<div key={k.l} style={{background:"white",borderRadius:8,padding:"10px 12px",borderLeft:`4px solid ${k.b}`,boxShadow:"0 1px 4px rgba(0,0,0,0.07)"}}><div style={{fontSize:10,color:"#6B7280",marginBottom:3}}>{k.l}</div><div style={{fontSize:13,fontWeight:800,color:NAVY}}>{k.v}</div></div>))}
+          </div>
+          <div style={{overflowX:"auto"}}>
+            <table style={{borderCollapse:"collapse",background:"white",borderRadius:8,overflow:"hidden",boxShadow:"0 1px 4px rgba(0,0,0,0.07)",fontSize:11,minWidth:2400}}>
+              <thead>
+                <tr style={{background:"#0D2D5A"}}><th colSpan={4} style={{padding:"7px 9px",color:GOLD,fontWeight:700,fontSize:11,textAlign:"center",borderRight:"2px solid rgba(255,255,255,0.3)"}}>CLIENT DETAILS</th><th style={{padding:"7px 9px",color:GOLD,fontWeight:700,fontSize:11,textAlign:"center",borderRight:"2px solid rgba(255,255,255,0.3)"}}>INSURER</th><th colSpan={5} style={{padding:"7px 9px",color:GOLD,fontWeight:700,fontSize:11,textAlign:"center",borderRight:"2px solid rgba(255,255,255,0.3)"}}>POLICY DETAILS</th><th colSpan={3} style={{padding:"7px 9px",color:GOLD,fontWeight:700,fontSize:11,textAlign:"center",borderRight:"2px solid rgba(255,255,255,0.3)"}}>PREMIUM</th><th colSpan={2} style={{padding:"7px 9px",color:GOLD,fontWeight:700,fontSize:11,textAlign:"center",borderRight:"2px solid rgba(255,255,255,0.3)"}}>COMMISSION</th><th colSpan={5} style={{padding:"7px 9px",color:GOLD,fontWeight:700,fontSize:11,textAlign:"center",borderRight:"2px solid rgba(255,255,255,0.3)"}}>AGENT DETAILS</th><th colSpan={6} style={{padding:"7px 9px",color:GOLD,fontWeight:700,fontSize:11,textAlign:"center"}}>PAYOUT DETAILS</th><th/></tr>
+                <tr style={{background:NAVY}}><Th c="Name"/><Th c="Type"/><Th c="Product"/><Th c="Sub-Product"/><Th c="Insurer"/><Th c="Policy No."/><Th c="Sum Insured"/><Th c="Type"/><Th c="Start"/><Th c="End"/><Th c="Net(₹)" center/><Th c="GST(₹)" center/><Th c="Total(₹)" center/><Th c="%" center/><Th c="Amt(₹)" center/><Th c="Agent Name"/><Th c="%" center/><Th c="Amt(₹)" center/><Th c="TDS(₹)" center/><Th c="Net Paid(₹)" center/><Th c="Status"/><Th c="Date"/><Th c="Amt(₹)" center/><Th c="Diff(₹)" center/><Th c="SOA"/><Th c="Remarks"/><Th c="Actions"/></tr>
+                <tr><FI v={brF.client} f={sbr("client")} ph="Client"/><FS v={brF.clientType} f={sbr("clientType")} opts={CLI_TYPES}/><FS v={brF.product} f={sbr("product")} opts={ALL_PRODUCTS}/><FX/><FS v={brF.insurer} f={sbr("insurer")} opts={INSURERS}/><FI v={brF.policyNo} f={sbr("policyNo")} ph="Policy No."/><FX/><FS v={brF.policyType} f={sbr("policyType")} opts={POL_TYPES}/><FX/><FX/><FX/><FX/><FX/><FX/><FX/><FI v={brF.agentName} f={sbr("agentName")} ph="Agent"/><FX/><FX/><FX/><FX/><FS v={brF.payoutStatus} f={sbr("payoutStatus")} opts={PAYOUT_STATUS}/><FX/><FX/><FX/><FS v={brF.soaMonth} f={sbr("soaMonth")} opts={SOA_MONTHS.filter(m=>m)}/><FX/><FX/></tr>
+              </thead>
+              <tbody>
+                {brokF.map((p,i)=>(<tr key={p.id} style={{background:rBg(i),borderBottom:"1px solid #E5E7EB"}}>
+                  <td style={{padding:"7px 9px",fontSize:11,fontWeight:700,whiteSpace:"nowrap",borderRight:"1px solid #F3F4F6"}}>{p.client}</td>
+                  <Td><Badge label={p.clientType||"—"} bg={GL} fg={NAVY}/></Td><Td>{p.product||p.lob}</Td>
+                  <td style={{padding:"7px 9px",fontSize:10,color:"#6B7280",maxWidth:100}}>{p.subProduct||"—"}</td>
+                  <Td>{p.insurer}</Td><Td mono>{p.policyNo}</Td><Td bold>{fmt(n0(p.si))}</Td>
+                  <Td><Badge label={p.policyType||"—"} bg="#EFF6FF" fg={NAVY}/></Td><Td>{p.startDate}</Td><Td>{p.endDate}</Td>
+                  <Td center>{fmt(n0(p.netPremium))}</Td><Td center>{fmt(n0(p.gst))}</Td><Td center bold>{fmt(n0(p.premium))}</Td>
+                  <Td center>{p.brokerPct}%</Td><Td center green bold>{fmt(n0(p.commissionAmt))}</Td>
+                  <Td>{p.agentName||"—"}</Td><Td center>{p.agentPct?`${p.agentPct}%`:"—"}</Td>
+                  <Td center>{n0(p.agentAmt)>0?fmt(n0(p.agentAmt)):"—"}</Td><Td center red>{n0(p.tds)>0?fmt(n0(p.tds)):"—"}</Td>
+                  <Td center green bold>{n0(p.netPaid)>0?fmt(n0(p.netPaid)):"—"}</Td>
+                  <Td>{payB(p.payoutStatus||"Pending")}</Td><Td>{p.payoutDate||"—"}</Td>
+                  <Td center>{n0(p.payoutAmt)>0?fmt(n0(p.payoutAmt)):"—"}</Td>
+                  <Td center red={n0(p.payoutDiff)>0} green={n0(p.payoutDiff)===0}>{p.payoutDiff!==""&&p.payoutDiff!==undefined?fmt(n0(p.payoutDiff)):"—"}</Td>
+                  <Td>{p.soaMonth||"—"}</Td><td style={{padding:"7px 9px",fontSize:11,color:"#6B7280",maxWidth:120}}>{p.brokerRemarks||"—"}</td>
+                  <Td><IBtn onClick={()=>openPM(p)} bg={GL} fg={NAVY}>✏</IBtn></Td>
+                </tr>))}
+                <tr style={{background:`${NAVY}12`}}>
+                  <td colSpan={10} style={{padding:"9px 12px",color:NAVY,fontSize:11,fontWeight:800}}>TOTAL ({brokF.length})</td>
+                  <td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11}}>{fmt(bTot("netPremium"))}</td><td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11}}>{fmt(bTot("gst"))}</td><td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11}}>{fmt(bTot("premium"))}</td>
+                  <td style={{padding:"9px",textAlign:"center"}}>—</td><td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11,color:"#16A34A"}}>{fmt(bTot("commissionAmt"))}</td>
+                  <td colSpan={3} style={{textAlign:"center"}}>—</td>
+                  <td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11,color:"#7C3AED"}}>{fmt(bTot("agentAmt"))}</td><td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11,color:"#DC2626"}}>{fmt(bTot("tds"))}</td><td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11,color:"#16A34A"}}>{fmt(bTot("netPaid"))}</td>
+                  <td colSpan={3} style={{textAlign:"center"}}>—</td>
+                  <td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11,color:"#059669"}}>{fmt(bTot("payoutAmt"))}</td><td style={{padding:"9px",textAlign:"center",fontWeight:800,fontSize:11,color:"#DC2626"}}>{fmt(bTot("payoutDiff"))}</td>
+                  <td colSpan={3}/>
+                </tr>
+                {brokF.length===0&&<tr><td colSpan={27} style={{padding:28,textAlign:"center",color:"#9CA3AF"}}>No records.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>)}
+
+        {tab==="claims"&&(<div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,flexWrap:"wrap",gap:8}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+              <select value={cFY} onChange={e=>setCFY(e.target.value)} style={{padding:"8px 10px",border:`1px solid ${GOLD}`,borderRadius:6,fontSize:12,background:"white",fontWeight:600,color:NAVY}}>{cFYO.map(f=><option key={f}>{f}</option>)}</select>
+              <select value={cEB} onChange={e=>setCEB(e.target.value)} style={{padding:"8px 10px",border:`1px solid ${GOLD}`,borderRadius:6,fontSize:12,background:"white",fontWeight:600,color:NAVY}}><option value="All">EB &amp; Non-EB</option><option value="EB">EB</option><option value="Non-EB">Non-EB</option></select>
+              <span style={{fontSize:12,color:"#6B7280"}}>{(showEB?ebClaims.length:0)+(showNEB?nonEbClaims.length:0)} of {claims.length}</span>
+              <RstBtn onClick={()=>{setEbF(INIT_EBF);setNebF(INIT_NEF);}}/>
+              {showEB&&<ExBtn onClick={expEB} label="⬇ EB Claims"/>}
+              {showNEB&&<ExBtn onClick={expNEB} label="⬇ Non-EB Claims"/>}
+            </div>
+            <button onClick={()=>openCM(null)} style={{background:NAVY,color:"white",border:"none",padding:"9px 16px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:12}}>+ Log Claim</button>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:12,marginBottom:16}}>
+            {[{label:"Total Claimed",val:fmt(baseClaims.reduce((s,c)=>s+n0(c.claimedAmt),0)),color:NAVY},{label:"Total Settled",val:fmt(baseClaims.filter(c=>c.status==="Settled").reduce((s,c)=>s+n0(c.settlementAmt),0)),color:"#16A34A"},{label:"Difference",val:fmt(baseClaims.reduce((s,c)=>s+(n0(c.claimedAmt)-n0(c.settlementAmt)),0)),color:"#DC2626"},{label:"Open Claims",val:baseClaims.filter(c=>!["Settled","No Claim","Repudiated","Closed"].includes(c.status)).length,color:"#D97706"}].map(k=>(<div key={k.label} style={{background:"white",borderRadius:8,padding:"12px 14px",borderLeft:`4px solid ${k.color}`,boxShadow:"0 1px 4px rgba(0,0,0,0.07)"}}><div style={{fontSize:11,color:"#6B7280",marginBottom:4}}>{k.label}</div><div style={{fontSize:18,fontWeight:800,color:k.color}}>{k.val}</div></div>))}
+          </div>
+
+          {showEB&&(<div style={{marginBottom:24}}>
+            <div style={{fontWeight:700,color:NAVY,fontSize:13,marginBottom:8,display:"flex",alignItems:"center",gap:8}}><Badge label="EB" bg="#DBEAFE" fg="#1E40AF"/> Employee Benefits Claims ({ebClaims.length})</div>
+            <div style={{overflowX:"auto"}}>
+              <table style={{borderCollapse:"collapse",background:"white",borderRadius:8,overflow:"hidden",boxShadow:"0 1px 4px rgba(0,0,0,0.07)",fontSize:11,minWidth:2600}}>
+                <thead>
+                  <tr style={{background:NAVY}}><Th c="Category"/><Th c="Corporate Name"/><Th c="Emp Name"/><Th c="Emp ID"/><Th c="Patient"/><Th c="Insurer"/><Th c="Claim Type"/><Th c="Claim No."/><Th c="Date of Admission"/><Th c="Date of Intimation"/><Th c="Intimation to Insurer"/><Th c="Doc Submission"/><Th c="Query Raised"/><Th c="Query Raised Date"/><Th c="Query Comments"/><Th c="Query Submitted Date"/><Th c="TAT1 (Doc→Query)" center/><Th c="TAT2 (Doc→Approved)" center/><Th c="Claim Approved"/><Th c="No of Days" center/><Th c="Status"/><Th c="FU – Client" bg="#1a5276"/><Th c="FU – Insurer" bg="#154360"/><Th c="Claimed"/><Th c="Settled"/><Th c="Diff"/><Th c="Settlement Letter"/><Th c="Remarks"/><Th c="Actions"/></tr>
+                  <tr><FS v={ebF.category} f={seb("category")} opts={EB_CATS}/><FI v={ebF.corporateName} f={seb("corporateName")} ph="Company"/><FI v={ebF.empName} f={seb("empName")} ph="Emp"/><FX/><FX/><FS v={ebF.insurer} f={seb("insurer")} opts={INSURERS}/><FS v={ebF.claimType} f={seb("claimType")} opts={CLAIM_TYPES}/><FI v={ebF.claimNo} f={seb("claimNo")} ph="Claim no."/><FX n={8}/><FS v={ebF.status} f={seb("status")} opts={CLAIM_STATUS_LIST}/><FX n={9}/></tr>
+                </thead>
+                <tbody>
+                  {ebClaims.map((c,i)=>{
+                    const noDays=c.dateOfAdmission?Math.ceil((today-new Date(c.dateOfAdmission))/864e5):"—";
+                    const tat1=dBetween(c.docSubmissionDate,c.queryRaisedDate);
+                    const tat2=dBetween(c.docSubmissionDate,c.claimApprovedDate);
+                    const diff=n0(c.claimedAmt)-n0(c.settlementAmt);
+                    return(<tr key={c.id} style={{background:rBg(i),borderBottom:"1px solid #E5E7EB"}}>
+                      <Td><Badge label={c.category?.split("–")[0].trim()||"—"} bg={GL} fg={NAVY}/></Td>
+                      <td style={{padding:"8px 10px",fontSize:11,fontWeight:700,whiteSpace:"nowrap"}}>{c.corporateName}</td>
+                      <Td>{c.empName||"—"}</Td><Td mono>{c.empId||"—"}</Td><Td>{c.patientName||"—"}</Td><Td>{c.insurer}</Td><Td>{c.claimType}</Td><Td mono>{c.insurerClaimNo}</Td>
+                      <Td>{c.dateOfAdmission||"—"}</Td><Td>{c.dateOfIntimation||"—"}</Td><Td>{c.dateOfIntimationToInsurer||"—"}</Td><Td>{c.docSubmissionDate||"—"}</Td>
+                      <Td><span style={{color:c.queryRaised==="Yes"?"#DC2626":"inherit",fontWeight:c.queryRaised==="Yes"?700:400}}>{c.queryRaised}</span></Td>
+                      <Td>{c.queryRaisedDate||"—"}</Td>
+                      <td style={{padding:"8px 10px",fontSize:10,maxWidth:130,color:"#374151"}}>{c.queryRaisedComments||"—"}</td>
+                      <Td>{c.querySubmittedDate||"—"}</Td>
+                      <Td center><span style={{fontWeight:700,color:tat1>30?"#DC2626":tat1>15?"#D97706":"#16A34A"}}>{tat1}{typeof tat1==="number"?"d":""}</span></Td>
+                      <Td center><span style={{fontWeight:700,color:tat2>60?"#DC2626":tat2>30?"#D97706":"#16A34A"}}>{tat2}{typeof tat2==="number"?"d":""}</span></Td>
+                      <Td>{c.claimApprovedDate||"—"}</Td>
+                      <Td center><span style={{fontWeight:700,color:noDays>30?"#DC2626":noDays>15?"#D97706":"#374151"}}>{noDays}</span></Td>
+                      <Td>{csB(c.status)}</Td>
+                      <td style={{padding:"8px 10px",background:"#EBF5FB",minWidth:160}}>
+                        <FUHistory claimId={c.id} type="client" bg="#EBF5FB"/>
+                        <button onClick={()=>openFU(c.id)} style={{marginTop:4,fontSize:10,background:NAVY,color:"white",border:"none",padding:"2px 7px",borderRadius:4,cursor:"pointer"}}>+ Add</button>
+                      </td>
+                      <td style={{padding:"8px 10px",background:"#E8F8F5",minWidth:160}}>
+                        <FUHistory claimId={c.id} type="insurer" bg="#E8F8F5"/>
+                        <button onClick={()=>openFU(c.id)} style={{marginTop:4,fontSize:10,background:"#154360",color:"white",border:"none",padding:"2px 7px",borderRadius:4,cursor:"pointer"}}>+ Add</button>
+                      </td>
+                      <Td bold>{fmt(n0(c.claimedAmt))}</Td>
+                      <Td green bold>{n0(c.settlementAmt)>0?fmt(n0(c.settlementAmt)):"—"}</Td>
+                      <Td><span style={{fontWeight:700,color:diff>0?"#DC2626":"#16A34A"}}>{n0(c.claimedAmt)>0?fmt(diff):"—"}</span></Td>
+                      <td style={{padding:"8px 10px",minWidth:120}}>
+                        {c.settlementLetterUrl?<IBtn onClick={()=>openDoc(c.settlementLetterUrl)} bg="#EFF6FF" fg={NAVY} sm>📄 View</IBtn>:<span style={{color:"#9CA3AF",fontSize:10}}>No letter</span>}
+                        {c.id&&<div style={{marginTop:3}}><FileBtn accept=".pdf,.jpg,.jpeg,.png" label="📎 Upload" sm onFile={f=>uploadSettlement(f,c.id)}/></div>}
+                      </td>
+                      <td style={{padding:"8px 10px",fontSize:11,color:"#6B7280",maxWidth:120}}>{c.remarks}</td>
+                      <Td><div style={{display:"flex",gap:4}}><IBtn onClick={()=>openCM(c)} bg={GL} fg={NAVY}>✏</IBtn><IBtn onClick={()=>deleteClaim(c.id)} bg="#FEE2E2" fg="#DC2626">✕</IBtn></div></Td>
+                    </tr>);
+                  })}
+                  {ebClaims.length===0&&<tr><td colSpan={29} style={{padding:20,textAlign:"center",color:"#9CA3AF"}}>No EB claims yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>)}
+
+          {showNEB&&(<div style={{marginBottom:24}}>
+            <div style={{fontWeight:700,color:NAVY,fontSize:13,marginBottom:8,display:"flex",alignItems:"center",gap:8}}><Badge label="Non-EB" bg="#F3F4F6" fg="#374151"/> Non-EB Claims ({nonEbClaims.length})</div>
+            <div style={{overflowX:"auto"}}>
+              <table style={{borderCollapse:"collapse",background:"white",borderRadius:8,overflow:"hidden",boxShadow:"0 1px 4px rgba(0,0,0,0.07)",fontSize:11,minWidth:2200}}>
+                <thead>
+                  <tr style={{background:NAVY}}><Th c="Company Name"/><Th c="Risk Location"/><Th c="Claim Type"/><Th c="Insurer"/><Th c="Intimation (Client)"/><Th c="Intimation to Insurer"/><Th c="Surveyor Allotted"/><Th c="Inspection Date"/><Th c="Doc No."/><Th c="Docs Submitted"/><Th c="Query Raised Date"/><Th c="Query Comments"/><Th c="TAT1(Doc→Query)" center/><Th c="TAT2(Doc→Approved)" center/><Th c="Status"/><Th c="Claim Amount"/><Th c="No of Days" center/><Th c="TAT Konfido"/><Th c="FU – Client" bg="#1a5276"/><Th c="FU – Insurer" bg="#154360"/><Th c="Settlement Amt"/><Th c="Settlement Letter"/><Th c="Actions"/></tr>
+                  <tr><FI v={nebF.corporateName} f={sneb("corporateName")} ph="Company"/><FI v={nebF.riskLocation} f={sneb("riskLocation")} ph="Location"/><FS v={nebF.category} f={sneb("category")} opts={CLAIM_CATS.filter(c=>!EB_CATS.includes(c))}/><FS v={nebF.insurer} f={sneb("insurer")} opts={INSURERS}/><FX n={7}/><FS v={nebF.status} f={sneb("status")} opts={CLAIM_STATUS_LIST}/><FX n={10}/></tr>
+                </thead>
+                <tbody>
+                  {nonEbClaims.map((c,i)=>{
+                    const noDays=c.dateOfIntimation?Math.ceil((today-new Date(c.dateOfIntimation))/864e5):"—";
+                    const tat1=dBetween(c.docSubmissionDate,c.queryRaisedDate);
+                    const tat2=dBetween(c.docSubmissionDate,c.claimApprovedDate);
+                    const kTAT=c.claimTATKonfido||dBetween(c.dateOfIntimation,c.dateOfIntimationToInsurer);
+                    return(<tr key={c.id} style={{background:rBg(i),borderBottom:"1px solid #E5E7EB"}}>
+                      <td style={{padding:"8px 10px",fontSize:11,fontWeight:700,whiteSpace:"nowrap"}}>{c.corporateName}</td>
+                      <Td>{c.riskLocation||"—"}</Td><Td>{c.category?.split("–")[0].trim()||c.claimType||"—"}</Td><Td>{c.insurer}</Td>
+                      <Td>{c.dateOfIntimation||"—"}</Td><Td>{c.dateOfIntimationToInsurer||"—"}</Td><Td>{c.surveyorAllottedDate||"—"}</Td><Td>{c.inspectionDate||"—"}</Td>
+                      <Td mono>{c.documentNo||"—"}</Td><Td>{c.docSubmissionDate||"—"}</Td>
+                      <Td>{c.queryRaisedDate||"—"}</Td>
+                      <td style={{padding:"8px 10px",fontSize:10,maxWidth:130,color:"#374151"}}>{c.queryRaisedComments||"—"}</td>
+                      <Td center><span style={{fontWeight:700,color:tat1>30?"#DC2626":tat1>15?"#D97706":"#16A34A"}}>{tat1}{typeof tat1==="number"?"d":""}</span></Td>
+                      <Td center><span style={{fontWeight:700,color:tat2>60?"#DC2626":tat2>30?"#D97706":"#16A34A"}}>{tat2}{typeof tat2==="number"?"d":""}</span></Td>
+                      <Td>{csB(c.status)}</Td><Td bold>{fmt(n0(c.claimedAmt))}</Td>
+                      <Td center><span style={{fontWeight:700,color:noDays>45?"#DC2626":noDays>20?"#D97706":"#374151"}}>{noDays}</span></Td>
+                      <Td>{kTAT}{typeof kTAT==="number"?"d":""}</Td>
+                      <td style={{padding:"8px 10px",background:"#EBF5FB",minWidth:150}}>
+                        <FUHistory claimId={c.id} type="client" bg="#EBF5FB"/>
+                        <button onClick={()=>openFU(c.id)} style={{marginTop:4,fontSize:10,background:NAVY,color:"white",border:"none",padding:"2px 7px",borderRadius:4,cursor:"pointer"}}>+ Add</button>
+                      </td>
+                      <td style={{padding:"8px 10px",background:"#E8F8F5",minWidth:150}}>
+                        <FUHistory claimId={c.id} type="insurer" bg="#E8F8F5"/>
+                        <button onClick={()=>openFU(c.id)} style={{marginTop:4,fontSize:10,background:"#154360",color:"white",border:"none",padding:"2px 7px",borderRadius:4,cursor:"pointer"}}>+ Add</button>
+                      </td>
+                      <Td green bold>{n0(c.settlementAmt)>0?fmt(n0(c.settlementAmt)):"—"}</Td>
+                      <td style={{padding:"8px 10px",minWidth:120}}>
+                        {c.settlementLetterUrl?<IBtn onClick={()=>openDoc(c.settlementLetterUrl)} bg="#EFF6FF" fg={NAVY} sm>📄 View</IBtn>:<span style={{color:"#9CA3AF",fontSize:10}}>No letter</span>}
+                        {c.id&&<div style={{marginTop:3}}><FileBtn accept=".pdf,.jpg,.jpeg,.png" label="📎 Upload" sm onFile={f=>uploadSettlement(f,c.id)}/></div>}
+                      </td>
+                      <Td><div style={{display:"flex",gap:4}}><IBtn onClick={()=>openCM(c)} bg={GL} fg={NAVY}>✏</IBtn><IBtn onClick={()=>deleteClaim(c.id)} bg="#FEE2E2" fg="#DC2626">✕</IBtn></div></Td>
+                    </tr>);
+                  })}
+                  {nonEbClaims.length===0&&<tr><td colSpan={23} style={{padding:20,textAlign:"center",color:"#9CA3AF"}}>No Non-EB claims yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>)}
+        </div>)}
+      </div>
+
+      {showP&&(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:200}}>
+        <div style={{background:"white",borderRadius:10,padding:26,width:"min(800px,96vw)",maxHeight:"94vh",overflowY:"auto",boxShadow:"0 12px 40px rgba(0,0,0,0.25)"}}>
+          <div style={{fontWeight:800,color:NAVY,fontSize:15,marginBottom:14,borderBottom:`3px solid ${GOLD}`,paddingBottom:10}}>{editPId?"Edit Policy":"Add New Policy"}</div>
+          <SH>CLIENT DETAILS</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Inp label="Client Name *" value={pForm.client} onChange={spf("client")} span2 placeholder="M/s XYZ Pvt. Ltd."/>
+            <Sel label="Client Type" value={pForm.clientType} onChange={spf("clientType")} options={CLI_TYPES}/>
+            <Inp label="Mobile No." type="tel" value={pForm.mobile} onChange={spf("mobile")} placeholder="9XXXXXXXXX"/>
+            <Inp label="Email ID" type="email" value={pForm.email} onChange={spf("email")} span2 placeholder="client@email.com"/>
+          </div>
+          <SH bg="#FFF8E7">PRODUCT DETAILS</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Sel label="Line of Business" value={pForm.lob} onChange={v=>{spf("lob")(v);spf("product")(PRODUCTS[v]?.[0]||"");}} options={LOBS}/>
+            <Sel label="Product" value={pForm.product} onChange={spf("product")} options={PRODUCTS[pForm.lob]||ALL_PRODUCTS} span2/>
+            <Inp label="Sub-Product / Add-ons / Riders" value={pForm.subProduct||""} onChange={spf("subProduct")} full placeholder="e.g. GMC + OPD + Maternity, Zero Dep, Fleet – 12 vehicles"/>
+          </div>
+          <SH bg="#F0FDF4">POLICY DETAILS</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Sel label="Insurer" value={pForm.insurer} onChange={spf("insurer")} options={INSURERS}/>
+            <Inp label="Policy Number *" value={pForm.policyNo} onChange={spf("policyNo")} placeholder="INS/LOB/YYYY/XXX"/>
+            <Sel label="Policy Type" value={pForm.policyType} onChange={spf("policyType")} options={POL_TYPES}/>
+            <Inp label="Sum Insured (₹)" type="number" value={pForm.si} onChange={spf("si")} placeholder="0"/>
+            <Inp label="Start Date" type="date" value={pForm.startDate} onChange={spf("startDate")}/>
+            <Inp label="End Date" type="date" value={pForm.endDate} onChange={spf("endDate")}/>
+            <Sel label="Payment Status" value={pForm.paymentStatus} onChange={spf("paymentStatus")} options={PAY_STATUS}/>
+            <Sel label="Renewal Status" value={pForm.renewalStatus} onChange={spf("renewalStatus")} options={RENEWAL_STATUS}/>
+          </div>
+          <SH bg="#FFF8E7">PREMIUM</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Inp label="Net Premium (₹)" type="number" value={pForm.netPremium} onChange={v=>{spf("netPremium")(v);spf("gst")(Math.round(n0(v)*0.18));spf("premium")(Math.round(n0(v)*1.18));}} placeholder="0"/>
+            <Inp label="GST (₹)" type="number" value={pForm.gst} onChange={spf("gst")} placeholder="Auto @ 18%"/>
+            <Inp label="Total Premium (₹)" type="number" value={pForm.premium} onChange={spf("premium")} placeholder="0"/>
+          </div>
+          <SH bg="#FAF5FF">COMMISSION & AGENT</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Inp label="Commission %" type="number" value={pForm.brokerPct} onChange={v=>{spf("brokerPct")(v);const cm=calcComm(pForm.netPremium,v);spf("commissionAmt")(cm);const t=calcTDS(cm,pForm.agentAmt);spf("tds")(t);spf("netPaid")(calcNet(cm,pForm.agentAmt,t));}} placeholder="0"/>
+            <Inp label="Commission Amt (₹)" value={pForm.commissionAmt?fmt(pForm.commissionAmt):""} readOnly/>
+            <Inp label="Agent Name" value={pForm.agentName} onChange={spf("agentName")} placeholder="Agent / RM"/>
+            <Inp label="Agent %" type="number" value={pForm.agentPct} onChange={v=>{spf("agentPct")(v);const ag=calcAg(pForm.netPremium,v);spf("agentAmt")(ag);const t=calcTDS(pForm.commissionAmt,ag);spf("tds")(t);spf("netPaid")(calcNet(pForm.commissionAmt,ag,t));}} placeholder="0"/>
+            <Inp label="Agent Amt (₹)" value={pForm.agentAmt?fmt(pForm.agentAmt):""} readOnly/>
+            <Inp label="TDS (₹)" value={pForm.tds?fmt(pForm.tds):""} readOnly/>
+            <Inp label="Net Paid (₹)" value={pForm.netPaid?fmt(pForm.netPaid):""} readOnly/>
+          </div>
+          <SH bg="#FFF1F2">PAYOUT DETAILS</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Sel label="Payout Status" value={pForm.payoutStatus} onChange={spf("payoutStatus")} options={PAYOUT_STATUS}/>
+            <Inp label="Payout Date" type="date" value={pForm.payoutDate} onChange={spf("payoutDate")}/>
+            <Inp label="Payout Amount (₹)" type="number" value={pForm.payoutAmt} onChange={v=>{spf("payoutAmt")(v);spf("payoutDiff")(Math.round(n0(pForm.netPaid)-n0(v)));}} placeholder="0"/>
+            <Inp label="Difference (₹)" value={pForm.payoutDiff!==undefined&&pForm.payoutDiff!==""?fmt(n0(pForm.payoutDiff)):""} readOnly/>
+            <Sel label="SOA Month" value={pForm.soaMonth||""} onChange={spf("soaMonth")} options={SOA_MONTHS}/>
+            <Inp label="Remarks" value={pForm.brokerRemarks} onChange={spf("brokerRemarks")} span2 placeholder="Notes"/>
+          </div>
+          <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+            <button onClick={()=>{setShowP(false);setEditPId(null);setPF(EMPTY_P);}} style={{padding:"9px 16px",border:"1px solid #D1D5DB",borderRadius:6,cursor:"pointer",fontSize:12,background:"white"}}>Cancel</button>
+            <button onClick={savePolicy} style={{background:NAVY,color:"white",border:"none",padding:"9px 18px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:12}}>{editPId?"Update Policy":"Save Policy"}</button>
+          </div>
+        </div>
+      </div>)}
+
+      {showC&&(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:200}}>
+        <div style={{background:"white",borderRadius:10,padding:26,width:"min(760px,96vw)",maxHeight:"94vh",overflowY:"auto",boxShadow:"0 12px 40px rgba(0,0,0,0.25)"}}>
+          <div style={{fontWeight:800,color:NAVY,fontSize:15,marginBottom:10,borderBottom:`3px solid ${GOLD}`,paddingBottom:10}}>{editCId?"Edit Claim":"Log New Claim"}</div>
+          <div style={{display:"flex",marginBottom:14,borderRadius:8,overflow:"hidden",border:`2px solid ${NAVY}`,width:"fit-content"}}>
+            {["EB","Non-EB"].map(v=>(<button key={v} onClick={()=>{scf("ebType")(v);scf("category")(v==="EB"?"GMC – Group Mediclaim":"Motor OD");}} style={{padding:"9px 28px",border:"none",cursor:"pointer",fontWeight:800,fontSize:13,background:cForm.ebType===v?NAVY:"white",color:cForm.ebType===v?"white":NAVY}}>{v}</button>))}
+          </div>
+          <SH>BASIC DETAILS</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Inp label="Company / Corporate Name *" value={cForm.corporateName} onChange={scf("corporateName")} span2 placeholder="Client Name"/>
+            <Sel label="Insurer" value={cForm.insurer} onChange={scf("insurer")} options={INSURERS}/>
+            <Sel label="Category" value={cForm.category} onChange={v=>{scf("category")(v);scf("ebType")(autoEB(v));}} options={CLAIM_CATS} span2/>
+            <Sel label="Type of Claim" value={cForm.claimType} onChange={scf("claimType")} options={CLAIM_TYPES}/>
+            <Inp label="Insurer Claim No. *" value={cForm.insurerClaimNo} onChange={scf("insurerClaimNo")} placeholder="INS/CLM/YYYY/XXX"/>
+            <Sel label="Status" value={cForm.status} onChange={scf("status")} options={CLAIM_STATUS_LIST}/>
+          </div>
+          {cForm.ebType==="EB"&&(<><SH>EMPLOYEE DETAILS</SH>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+              <Inp label="Emp Name" value={cForm.empName} onChange={scf("empName")} placeholder="Employee Name"/>
+              <Inp label="Emp ID / Member ID" value={cForm.empId} onChange={scf("empId")} placeholder="EMP-XXXX"/>
+              <Inp label="Patient Name" value={cForm.patientName} onChange={scf("patientName")} placeholder="Patient Name"/>
+            </div></>)}
+          <SH bg="#FFF8E7">DATES & DOCUMENTS</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            {cForm.ebType==="EB"&&<Inp label="Date of Admission" type="date" value={cForm.dateOfAdmission} onChange={scf("dateOfAdmission")}/>}
+            <Inp label="Date of Intimation (Client)" type="date" value={cForm.dateOfIntimation} onChange={scf("dateOfIntimation")}/>
+            <Inp label="Date of Intimation to Insurer" type="date" value={cForm.dateOfIntimationToInsurer} onChange={scf("dateOfIntimationToInsurer")}/>
+            <Inp label="Doc Submission Date (Client)" type="date" value={cForm.docSubmissionDate} onChange={scf("docSubmissionDate")}/>
+            {cForm.ebType==="Non-EB"&&(<>
+              <Inp label="Risk Location" value={cForm.riskLocation} onChange={scf("riskLocation")} placeholder="City / Address"/>
+              <Inp label="Surveyor Allotted Date" type="date" value={cForm.surveyorAllottedDate} onChange={scf("surveyorAllottedDate")}/>
+              <Inp label="Inspection Date" type="date" value={cForm.inspectionDate} onChange={scf("inspectionDate")}/>
+              <Inp label="Document No." value={cForm.documentNo} onChange={scf("documentNo")} placeholder="DOC/XXX"/>
+            </>)}
+          </div>
+          <SH bg="#FEF3C7">QUERY DETAILS</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Sel label="Query Raised by Insurer" value={cForm.queryRaised} onChange={scf("queryRaised")} options={YES_NO}/>
+            <Inp label="Query Raised Date" type="date" value={cForm.queryRaisedDate} onChange={scf("queryRaisedDate")}/>
+            <Inp label="Query Submitted Date (Client)" type="date" value={cForm.querySubmittedDate} onChange={scf("querySubmittedDate")}/>
+            <TA label="Query Comments / Nature of Query" value={cForm.queryRaisedComments} onChange={scf("queryRaisedComments")} full placeholder="Describe query raised by insurer"/>
+            <Inp label="Claim Approved Date" type="date" value={cForm.claimApprovedDate} onChange={scf("claimApprovedDate")}/>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
+            <div style={{background:"#F0FDF4",borderRadius:8,padding:12}}>
+              <div style={{fontSize:11,fontWeight:700,color:NAVY,marginBottom:4}}>TAT 1 — Doc Submission → Query Raised</div>
+              <div style={{fontSize:20,fontWeight:800,color:"#16A34A"}}>{dBetween(cForm.docSubmissionDate,cForm.queryRaisedDate)}{typeof dBetween(cForm.docSubmissionDate,cForm.queryRaisedDate)==="number"?" days":""}</div>
+            </div>
+            <div style={{background:"#EFF6FF",borderRadius:8,padding:12}}>
+              <div style={{fontSize:11,fontWeight:700,color:NAVY,marginBottom:4}}>TAT 2 — Doc Submission → Claim Approved</div>
+              <div style={{fontSize:20,fontWeight:800,color:"#1D4ED8"}}>{dBetween(cForm.docSubmissionDate,cForm.claimApprovedDate)}{typeof dBetween(cForm.docSubmissionDate,cForm.claimApprovedDate)==="number"?" days":""}</div>
+            </div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
+            <div style={{background:"#EBF5FB",borderRadius:8,padding:10}}><div style={{fontSize:11,fontWeight:700,color:"#1a5276",marginBottom:8}}>Follow Up — Client</div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}><Inp label="Date" type="date" value={cForm.fuClientDate} onChange={scf("fuClientDate")}/><Inp label="Remarks" value={cForm.fuClientRemarks} onChange={scf("fuClientRemarks")} placeholder="Notes"/></div></div>
+            <div style={{background:"#E8F8F5",borderRadius:8,padding:10}}><div style={{fontSize:11,fontWeight:700,color:"#154360",marginBottom:8}}>Follow Up — Insurer</div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}><Inp label="Date" type="date" value={cForm.fuInsurerDate} onChange={scf("fuInsurerDate")}/><Inp label="Remarks" value={cForm.fuInsurerRemarks} onChange={scf("fuInsurerRemarks")} placeholder="Notes"/></div></div>
+          </div>
+          <SH bg="#F0FDF4">AMOUNTS</SH>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+            <Inp label="Claimed Amount (₹)" type="number" value={cForm.claimedAmt} onChange={scf("claimedAmt")} placeholder="0"/>
+            <Inp label="Settlement Amount (₹)" type="number" value={cForm.settlementAmt} onChange={scf("settlementAmt")} placeholder="0"/>
+            <div><label style={{fontSize:12,fontWeight:600,color:"#374151",display:"block",marginBottom:4}}>Difference (₹)</label><div style={{padding:"8px 10px",border:"1px solid #E5E7EB",borderRadius:6,fontSize:13,background:"#F9FAFB",fontWeight:700,color:(n0(cForm.claimedAmt)-n0(cForm.settlementAmt))>0?"#DC2626":"#16A34A"}}>{cForm.claimedAmt?fmt(n0(cForm.claimedAmt)-n0(cForm.settlementAmt)):"—"}</div></div>
+            <Inp label="Remarks" value={cForm.remarks} onChange={scf("remarks")} full placeholder="General remarks"/>
+          </div>
+          <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+            <button onClick={()=>{setShowC(false);setEditCId(null);setCF(EMPTY_C);}} style={{padding:"9px 16px",border:"1px solid #D1D5DB",borderRadius:6,cursor:"pointer",fontSize:12,background:"white"}}>Cancel</button>
+            <button onClick={saveClaim} style={{background:NAVY,color:"white",border:"none",padding:"9px 18px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:12}}>{editCId?"Update Claim":"Save Claim"}</button>
+          </div>
+        </div>
+      </div>)}
+
+      {showFU&&(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:250}}>
+        <div style={{background:"white",borderRadius:10,padding:24,width:"min(520px,96vw)",maxHeight:"80vh",overflowY:"auto",boxShadow:"0 12px 40px rgba(0,0,0,0.25)"}}>
+          <div style={{fontWeight:800,color:NAVY,fontSize:15,marginBottom:14,borderBottom:`3px solid ${GOLD}`,paddingBottom:10}}>📋 Follow-Up History</div>
+          <div style={{background:"#F8FAFC",borderRadius:8,padding:14,marginBottom:16}}>
+            <div style={{fontSize:12,fontWeight:700,color:NAVY,marginBottom:10}}>Add New Entry</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+              <div><label style={{fontSize:12,fontWeight:600,display:"block",marginBottom:4}}>Type</label><select value={fuType} onChange={e=>setFuType(e.target.value)} style={{width:"100%",padding:"8px 10px",border:"1px solid #D1D5DB",borderRadius:6,fontSize:13}}><option value="client">Client</option><option value="insurer">Insurer</option></select></div>
+              <Inp label="Date" type="date" value={fuDate} onChange={setFuDate}/>
+            </div>
+            <TA label="Comment" value={fuComment} onChange={setFuComment} full placeholder="Enter follow-up notes…"/>
+            <button onClick={addFU} style={{marginTop:10,background:NAVY,color:"white",border:"none",padding:"8px 18px",borderRadius:6,fontWeight:700,cursor:"pointer",fontSize:12}}>+ Add Entry</button>
+          </div>
+          <div style={{fontSize:12,fontWeight:700,color:NAVY,marginBottom:8}}>History (latest first)</div>
+          {["client","insurer"].map(type=>{
+            const fus=claimFUs(fuClaimId,type);
+            if(!fus.length)return null;
+            return(<div key={type} style={{marginBottom:14}}>
+              <div style={{fontSize:11,fontWeight:700,color:type==="client"?"#1a5276":"#154360",marginBottom:6,background:type==="client"?"#EBF5FB":"#E8F8F5",padding:"4px 10px",borderRadius:4}}>{type==="client"?"👤 Client":"🏢 Insurer"} Follow-Ups</div>
+              {fus.map((f,i)=><div key={f.id||i} style={{padding:"8px 10px",background:"#F9FAFB",borderRadius:6,marginBottom:4,borderLeft:`3px solid ${type==="client"?"#2471A3":"#16A34A"}`}}><span style={{fontWeight:700,color:NAVY,fontSize:11}}>{f.followupDate}: </span><span style={{color:"#374151",fontSize:11}}>{f.comment}</span></div>)}
+            </div>);
+          })}
+          {claimFUs(fuClaimId,"client").length===0&&claimFUs(fuClaimId,"insurer").length===0&&<div style={{color:"#9CA3AF",fontSize:12,textAlign:"center",padding:20}}>No follow-up entries yet.</div>}
+          <div style={{display:"flex",justifyContent:"flex-end",marginTop:14}}><button onClick={()=>setShowFU(false)} style={{padding:"9px 20px",border:"1px solid #D1D5DB",borderRadius:6,cursor:"pointer",fontSize:12,background:"white"}}>Close</button></div>
+        </div>
+      </div>)}
+
+      {showPin&&<PinModal storedPin={pin} onSuccess={()=>{setPinOk(true);setShowPin(false);setTab("brokerage");}} onCancel={()=>setShowPin(false)}/>}
+      {showCP&&(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:300}}>
+        <div style={{background:"white",borderRadius:12,padding:28,width:320,boxShadow:"0 16px 48px rgba(0,0,0,0.3)"}}>
+          <div style={{fontWeight:800,color:NAVY,fontSize:15,marginBottom:16}}>🔑 Change PIN</div>
+          <div style={{marginBottom:12}}><label style={{fontSize:12,fontWeight:600,display:"block",marginBottom:4}}>New PIN</label><input type="password" value={np} onChange={e=>setNp(e.target.value)} maxLength={8} style={{width:"100%",padding:"9px 12px",border:"1px solid #D1D5DB",borderRadius:6,fontSize:14,letterSpacing:4,boxSizing:"border-box"}}/></div>
+          <div style={{marginBottom:12}}><label style={{fontSize:12,fontWeight:600,display:"block",marginBottom:4}}>Confirm PIN</label><input type="password" value={np2} onChange={e=>setNp2(e.target.value)} maxLength={8} style={{width:"100%",padding:"9px 12px",border:"1px solid #D1D5DB",borderRadius:6,fontSize:14,letterSpacing:4,boxSizing:"border-box"}}/></div>
+          {cpErr&&<div style={{color:"#DC2626",fontSize:12,marginBottom:8}}>{cpErr}</div>}
+          <div style={{display:"flex",gap:10,marginTop:16}}>
+            <button onClick={()=>{setShowCP(false);setNp("");setNp2("");setCpErr("");}} style={{flex:1,padding:"9px",border:"1px solid #D1D5DB",borderRadius:8,cursor:"pointer",fontSize:12,background:"white"}}>Cancel</button>
+            <button onClick={changePin} style={{flex:1,padding:"9px",background:NAVY,color:"white",border:"none",borderRadius:8,cursor:"pointer",fontWeight:700,fontSize:12}}>Update PIN</button>
+          </div>
+        </div>
+      </div>)}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
